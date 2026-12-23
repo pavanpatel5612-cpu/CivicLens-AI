@@ -1,0 +1,64 @@
+﻿# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# IDE/editor
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project runtime outputs
+outputs/uploads/*
+outputs/reports/*
+!outputs/uploads/.gitkeep
+!outputs/reports/.gitkeep
+
+# Local database
+*.sqlite
+*.sqlite3
+*.db
+
+# Model artifacts (large/binary) - keep folder structure
+models/yolo/*
+!models/yolo/.gitkeep
+!models/yolo/README.md
+models/nlp/*
+!models/nlp/.gitkeep
+models/severity/*
+!models/severity/.gitkeep
+
+# Data (keep samples and structure, ignore bulky raw/processed)
+data/raw/images/*
+!data/raw/images/.gitkeep
+data/raw/complaints/*
+!data/raw/complaints/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+
+# Secrets/env
+.env
+.env.*
+
+# Streamlit
+.streamlit/secrets.toml
+
+# Test/coverage
+.pytest_cache/
+.coverage
+htmlcov/
