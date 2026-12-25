@@ -7,3 +7,7 @@ textColor="#E6F2FF"
 
 [server]
 headless = true
+runOnSave = false
+
+[browser]
+gatherUsageStats = false

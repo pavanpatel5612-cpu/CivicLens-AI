@@ -30,7 +30,6 @@ from civiclens.vision.preprocess import (
     validate_video_path,
 )
 from civiclens.vision.visualize import draw_detections, save_annotated_image
-import cv2
 
 logger = get_logger(__name__)
 
@@ -195,6 +194,14 @@ def detect_objects_in_video(
 
     if model is None:
         model = load_yolo_model(model_path)
+
+    try:
+        import cv2  # type: ignore
+    except Exception as e:
+        raise ImportError(
+            "OpenCV (cv2) is not available. Install opencv-python-headless (recommended for servers) "
+            "or opencv-python, then restart the app."
+        ) from e
 
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():

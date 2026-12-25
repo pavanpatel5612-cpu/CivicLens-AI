@@ -1,4 +1,4 @@
-﻿"""Detection visualization helpers.
+"""Detection visualization helpers.
 
 This file draws bounding boxes and labels on images.
 It saves annotated images for the dashboard.
@@ -9,8 +9,18 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import cv2
 import numpy as np
+
+
+def _get_cv2():
+    try:
+        import cv2  # type: ignore
+    except Exception as e:
+        raise ImportError(
+            "OpenCV (cv2) is not available. Install opencv-python-headless (recommended for servers) "
+            "or opencv-python, then restart the app."
+        ) from e
+    return cv2
 
 
 def draw_detections(image_bgr: np.ndarray, detections: list[dict[str, Any]]) -> np.ndarray:
@@ -23,6 +33,7 @@ def draw_detections(image_bgr: np.ndarray, detections: list[dict[str, Any]]) -> 
     Returns:
         Annotated image copy (BGR).
     """
+    cv2 = _get_cv2()
     annotated = image_bgr.copy()
 
     for det in detections:
@@ -63,6 +74,7 @@ def save_annotated_image(
     output_dir: str | Path,
 ) -> Path:
     """Save annotated image to disk and return the saved path."""
+    cv2 = _get_cv2()
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
