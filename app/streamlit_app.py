@@ -7,10 +7,9 @@ It uses existing backend modules (DB, NLP, severity, priority, duplicate, vision
 from __future__ import annotations
 
 import sys
+import uuid
 from pathlib import Path
 
-import pandas as pd
-import plotly.express as px
 import streamlit as st
 
 # Ensure project root and src/ are importable when running: streamlit run app/streamlit_app.py
@@ -25,12 +24,10 @@ from app.components.ui import apply_theme, metric_card, page_header  # noqa: E40
 from app.services import (  # noqa: E402
     analyze_complaint,
     ensure_database,
-    get_category_counts,
+    get_analytics_summary,
     get_complaint_details,
-    get_dashboard_stats,
-    get_priority_counts,
-    get_severity_counts,
-    list_complaints,
+    get_complaint_table,
+    get_overview_data,
     load_models,
     run_image_analysis,
     run_video_analysis,
@@ -43,6 +40,10 @@ from civiclens.config import (  # noqa: E402
     YOLO_CONFIDENCE_THRESHOLD,
     YOLO_MODEL_PATH,
 )
+
+UPLOADS_DIR = PROJECT_ROOT / "outputs" / "uploads"
+UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+
 from civiclens.nlp.labels import CATEGORIES  # noqa: E402
 from civiclens.utils.validators import is_non_empty_text  # noqa: E402
 
@@ -60,10 +61,9 @@ def cached_models():
 
 def _save_uploaded_image(uploaded_file) -> str:
     """Save uploaded image to outputs/uploads and return the path."""
-    uploads_dir = PROJECT_ROOT / "outputs" / "uploads"
-    uploads_dir.mkdir(parents=True, exist_ok=True)
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     safe_name = Path(uploaded_file.name).name.replace(" ", "_")
-    save_path = uploads_dir / safe_name
+    save_path = UPLOADS_DIR / safe_name
 
     # Avoid overwriting by adding a numeric suffix.
     if save_path.exists():
@@ -71,7 +71,7 @@ def _save_uploaded_image(uploaded_file) -> str:
         suffix = save_path.suffix
         i = 1
         while save_path.exists():
-            save_path = uploads_dir / f"{stem}_{i}{suffix}"
+            save_path = UPLOADS_DIR / f"{stem}_{i}{suffix}"
             i += 1
 
     save_path.write_bytes(uploaded_file.getbuffer())
@@ -99,7 +99,8 @@ def render_sidebar() -> str:
 
 def page_overview() -> None:
     page_header("Overview Dashboard", "Live summary from the SQLite complaint database (no hardcoded stats).")
-    stats = get_dashboard_stats()
+    overview = get_overview_data(limit_recent=10)
+    stats = overview["stats"]
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
@@ -112,10 +113,13 @@ def page_overview() -> None:
         metric_card("High Priority", stats["high_priority"], "Priority score >= 70")
 
     st.markdown("### Complaint Category Analytics")
-    category_counts = get_category_counts()
+    category_counts = overview.get("category_counts", {})
     if not category_counts:
         st.info("No complaints found yet. Submit a complaint to see analytics.")
         return
+
+    import pandas as pd
+    import plotly.express as px
 
     df = pd.DataFrame({"Category": list(category_counts.keys()), "Count": list(category_counts.values())})
     fig = px.bar(df, x="Category", y="Count", color="Category", title="Complaints by Category")
@@ -123,7 +127,7 @@ def page_overview() -> None:
     st.plotly_chart(fig, use_container_width=True)
 
     st.markdown("### Recent Complaints")
-    recent = list_complaints()[:10]
+    recent = overview.get("recent", [])
     if recent:
         st.dataframe(pd.DataFrame(recent), use_container_width=True, hide_index=True)
     else:
@@ -131,6 +135,7 @@ def page_overview() -> None:
 
 
 def page_submit_complaint() -> None:
+    import pandas as pd
     page_header("Submit Complaint", "Analyze and save a complaint using existing ML, priority, and duplicate-detection modules.")
 
     models = cached_models()
@@ -225,6 +230,7 @@ def page_submit_complaint() -> None:
 
 
 def page_ai_image_analysis() -> None:
+    import pandas as pd
     page_header("AI Image Analysis", "Run the existing YOLO pipeline on an uploaded image or video (actual detections only).")
 
     st.info(
@@ -300,17 +306,16 @@ def page_ai_image_analysis() -> None:
         if not video_file:
             st.caption("Upload a short video to run sampled-frame detection.")
         else:
-            upload_dir = UPLOADS_DIR
-            upload_dir.mkdir(parents=True, exist_ok=True)
+            UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
             suffix = Path(video_file.name).suffix.lower() or ".mp4"
-            save_path = upload_dir / f"video_{uuid.uuid4().hex}{suffix}"
+            save_path = UPLOADS_DIR / f"video_{uuid.uuid4().hex}{suffix}"
             save_path.write_bytes(video_file.getbuffer())
             st.caption(f"Saved uploaded video to: {save_path}")
             st.video(str(save_path))
 
             if st.button("Run YOLO Video Detection (Sampled)", key="run_video_detect"):
                 try:
-                    with st.spinner("Running sampled-frame video detection..."):
+                    with st.spinner("Running sampled-frame video detection (may take time on free cloud CPU)..."):
                         result = run_video_analysis(
                             video_path=save_path,
                             conf_threshold=float(conf),
@@ -354,6 +359,7 @@ def page_ai_image_analysis() -> None:
 
 
 def page_complaint_management() -> None:
+    import pandas as pd
     page_header("Complaint Management", "View, search, filter, and update complaints stored in SQLite.")
 
     # Filters
@@ -365,7 +371,7 @@ def page_complaint_management() -> None:
     with f3:
         search_text = st.text_input("Search (ID or text)")
 
-    complaints = list_complaints(status=status_filter, category=category_filter, search_text=search_text)
+    complaints = get_complaint_table(status=status_filter, category=category_filter, search_text=search_text)
     st.caption(f"Showing {len(complaints)} complaint(s) from the database.")
 
     if not complaints:
@@ -402,11 +408,14 @@ def page_complaint_management() -> None:
 
 
 def page_analytics() -> None:
+    import plotly.express as px
+    import pandas as pd
     page_header("Analytics", "Charts based on actual complaint records in SQLite.")
 
-    category_counts = get_category_counts()
-    severity_counts = get_severity_counts()
-    priority_counts = get_priority_counts()
+    summary = get_analytics_summary()
+    category_counts = summary.get("category", {})
+    severity_counts = summary.get("severity", {})
+    priority_counts = summary.get("priority", {})
 
     if not category_counts and sum(severity_counts.values()) == 0:
         st.info("No data available yet. Submit complaints to populate analytics.")

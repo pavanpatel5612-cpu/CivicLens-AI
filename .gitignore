@@ -40,8 +40,10 @@ models/yolo/*
 !models/yolo/README.md
 models/nlp/*
 !models/nlp/.gitkeep
+!models/nlp/complaint_classifier.joblib
 models/severity/*
 !models/severity/.gitkeep
+!models/severity/severity_model.joblib
 
 # Data (keep samples and structure, ignore bulky raw/processed)
 data/raw/images/*
