@@ -22,7 +22,7 @@ from civiclens.nlp.classifier import load_model as load_nlp_model
 from civiclens.nlp.classifier import predict_complaint as predict_complaint_category
 from civiclens.priority.scorer import calculate_priority_score
 from civiclens.severity.model import load_severity_model, predict_severity
-from civiclens.vision.detector import detect_objects_in_image, detect_objects_in_video
+# Vision (YOLO) imports are lazy-loaded inside functions to keep app startup fast.
 
 
 # Simple default values used when the user does not provide them in the form.
@@ -52,12 +52,81 @@ def get_dashboard_stats(db_path: str | Path = DB_PATH) -> dict[str, int]:
     }
 
 
+def get_recent_complaints(limit: int = 10, db_path: str | Path = DB_PATH) -> list[dict[str, Any]]:
+    """Return recent complaints (sorted by newest ID first)."""
+    complaints = get_all_complaints(db_path=db_path)
+    complaints.sort(key=lambda c: (c.get("id") is None, -(c.get("id") or 0)))
+    return complaints[: max(0, int(limit))]
+
+
+def get_complaint_table(
+    db_path: str | Path = DB_PATH,
+    status: str | None = None,
+    category: str | None = None,
+    search_text: str | None = None,
+) -> list[dict[str, Any]]:
+    """Alias for complaint table listing (used by dashboard)."""
+    return list_complaints(db_path=db_path, status=status, category=category, search_text=search_text)
+
+
+def get_analytics_summary(db_path: str | Path = DB_PATH) -> dict[str, dict[str, int]]:
+    """Return all analytics counts in one call (single DB read)."""
+    complaints = get_all_complaints(db_path=db_path)
+
+    category_counts: dict[str, int] = {}
+    severity_counts: dict[str, int] = {"Low": 0, "Medium": 0, "High": 0, "Unknown": 0}
+    priority_counts: dict[str, int] = {"Low": 0, "Medium": 0, "High": 0, "Unknown": 0}
+
+    for c in complaints:
+        cat = c.get("category") or "Uncategorized"
+        category_counts[cat] = category_counts.get(cat, 0) + 1
+
+        sev = c.get("severity") or "Unknown"
+        severity_counts[sev] = severity_counts.get(sev, 0) + 1
+
+        score = c.get("priority_score")
+        if score is None:
+            priority_counts["Unknown"] += 1
+        elif score >= 70:
+            priority_counts["High"] += 1
+        elif score >= 40:
+            priority_counts["Medium"] += 1
+        else:
+            priority_counts["Low"] += 1
+
+    return {"category": category_counts, "severity": severity_counts, "priority": priority_counts}
+
+
+def get_overview_data(limit_recent: int = 10, db_path: str | Path = DB_PATH) -> dict[str, Any]:
+    """Return dashboard stats + category counts + recent complaints in one DB read."""
+    complaints = get_all_complaints(db_path=db_path)
+    total = len(complaints)
+    pending = sum(1 for c in complaints if (c.get("status") or "").lower() in {"open", "in_progress"})
+    resolved = sum(1 for c in complaints if (c.get("status") or "").lower() in {"resolved", "closed"})
+    high_priority = sum(1 for c in complaints if (c.get("priority_score") or 0) >= 70)
+
+    category_counts: dict[str, int] = {}
+    for c in complaints:
+        cat = c.get("category") or "Uncategorized"
+        category_counts[cat] = category_counts.get(cat, 0) + 1
+
+    recent = sorted(complaints, key=lambda c: (c.get("id") is None, -(c.get("id") or 0)))[: max(0, int(limit_recent))]
+    return {
+        "stats": {"total": total, "pending": pending, "resolved": resolved, "high_priority": high_priority},
+        "category_counts": category_counts,
+        "recent": recent,
+    }
+
+
 def load_models() -> dict[str, Any]:
     """Load NLP and severity models.
 
     Returns a dict with model objects or error messages.
     The dashboard uses this to show clear status instead of crashing.
     """
+    from civiclens.nlp.classifier import load_model as load_nlp_model
+    from civiclens.severity.model import load_severity_model
+
     status: dict[str, Any] = {"nlp_model": None, "severity_model": None, "errors": []}
 
     try:
@@ -104,12 +173,14 @@ def analyze_complaint(
         result["category_confidence"] = None
         result["category_source"] = "manual"
     else:
+        from civiclens.nlp.classifier import predict_complaint as predict_complaint_category
         cat_pred = predict_complaint_category(complaint_text, model=nlp_model)
         result["category"] = cat_pred["category"]
         result["category_confidence"] = cat_pred["confidence"]
         result["category_source"] = "ml_model"
 
     # 2) Severity prediction (real ML model)
+    from civiclens.severity.model import predict_severity
     sev_pred = predict_severity(
         category=result["category"],
         complaint_frequency=complaint_frequency,
@@ -132,6 +203,7 @@ def analyze_complaint(
     result["priority_breakdown"] = priority
 
     # 4) Duplicate detection (TF-IDF + cosine similarity against DB)
+    from civiclens.duplicate.detector import find_duplicate_complaints
     duplicate = find_duplicate_complaints(
         new_text=complaint_text,
         db_path=db_path,
@@ -213,7 +285,9 @@ def run_image_analysis(
     conf_threshold: float = YOLO_CONFIDENCE_THRESHOLD,
     model_path: str | Path = YOLO_MODEL_PATH,
 ) -> dict[str, Any]:
-    """Run existing YOLO detection pipeline and return actual results."""
+    """Run YOLO detection pipeline and return actual results (lazy import)."""
+    from civiclens.vision.detector import detect_objects_in_image
+
     return detect_objects_in_image(
         image_path=image_path,
         model_path=model_path,
@@ -229,7 +303,9 @@ def run_video_analysis(
     frame_stride: int = 5,
     max_frames: int = 30,
 ) -> dict[str, Any]:
-    """Run YOLO detection on sampled video frames (lightweight demo)."""
+    """Run YOLO detection on sampled video frames (lightweight demo, lazy import)."""
+    from civiclens.vision.detector import detect_objects_in_video
+
     return detect_objects_in_video(
         video_path=video_path,
         model_path=model_path,
